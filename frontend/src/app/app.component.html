@@ -1,0 +1,179 @@
+<div class="shell">
+  <header class="topbar">
+    <div>
+      <div class="brand-row">
+        <h1>StockPulse</h1>
+        <span class="pill mono">Java 21 · Spring Boot 3 · Angular 19</span>
+      </div>
+      <p class="subtitle">
+        Motor de inventario y ordenes en tiempo real con Virtual Threads, Optimistic Locking (&#64;Version), Idempotency-Key y SSE.
+      </p>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="live-badge" [class.connected]="sseConnected()">
+        <span class="dot"></span>
+        <span>{{ sseConnected() ? 'SSE LIVE' : 'RECONNECTING' }}</span>
+      </div>
+
+      <button
+        class="btn btn-secondary"
+        type="button"
+        [disabled]="busy() || !lastAttempt()"
+        (click)="replayLastIdempotencyKey()"
+        title="Reenvia la ultima Idempotency-Key para verificar que no se descuenta stock dos veces">
+        Replay Idempotency-Key
+      </button>
+
+      <button
+        class="btn btn-ghost"
+        type="button"
+        [disabled]="busy()"
+        (click)="resetStock()">
+        Restaurar stock
+      </button>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <article class="kpi-card">
+      <span class="kpi-label">Stock disponible</span>
+      <strong class="kpi-value">{{ totalStock() }} / {{ totalInitialStock() }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Ordenes confirmadas</span>
+      <strong class="kpi-value accent">{{ orders().length }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Reintentos &#64;Version resueltos</span>
+      <strong class="kpi-value purple">{{ totalRetries() }}</strong>
+    </article>
+    <article class="kpi-card">
+      <span class="kpi-label">Sobreventas (Oversells)</span>
+      <strong class="kpi-value success">0</strong>
+    </article>
+  </section>
+
+  @if (bannerMessage(); as msg) {
+    <div class="banner" [class.warn]="bannerType() === 'warn'" [class.error]="bannerType() === 'error'">
+      {{ msg }}
+    </div>
+  }
+
+  @if (lastReport(); as report) {
+    <section class="report-card">
+      <div class="report-header">
+        <strong>Resultado Flash Sale · <span class="mono">{{ report.productSku }}</span></strong>
+        <span class="mono">{{ report.elapsedMs }} ms</span>
+      </div>
+      <div class="report-grid">
+        <div><span>Virtual Threads:</span> <strong>{{ report.concurrentBuyers }}</strong></div>
+        <div><span>Confirmadas:</span> <strong class="success">{{ report.confirmedOrders }}</strong></div>
+        <div><span>Rechazadas (409):</span> <strong class="warn">{{ report.rejectedOutOfStock }}</strong></div>
+        <div><span>Conflictos &#64;Version:</span> <strong class="purple">{{ report.optimisticLockRetries }}</strong></div>
+        <div><span>Stock final:</span> <strong>{{ report.remainingStock }}</strong></div>
+      </div>
+    </section>
+  }
+
+  <section class="products-grid">
+    @for (product of products(); track product.id) {
+      <article class="product-card">
+        <div class="product-head">
+          <span class="sku mono">{{ product.sku }}</span>
+          <span class="version mono">v{{ product.version }}</span>
+        </div>
+
+        <h2>{{ product.name }}</h2>
+        <div class="price">{{ product.price | currency:'USD':'symbol':'1.2-2' }}</div>
+
+        <div class="stock-meta">
+          <span>Stock: <strong>{{ product.stock }}</strong> / {{ product.initialStock }}</span>
+          <span class="mono">{{ stockPercent(product) }}%</span>
+        </div>
+        <div class="progress-track">
+          <div
+            class="progress-bar"
+            [class.low]="product.stock <= 2 && product.stock > 0"
+            [class.empty]="product.stock === 0"
+            [style.width.%]="stockPercent(product)">
+          </div>
+        </div>
+
+        <div class="card-actions">
+          <button
+            class="btn btn-primary"
+            type="button"
+            [disabled]="busy() || product.stock === 0"
+            (click)="orderOne(product)">
+            Comprar 1 u.
+          </button>
+          <button
+            class="btn btn-flash"
+            type="button"
+            [disabled]="busy() || product.stock === 0"
+            (click)="runFlashSale(product, 25)">
+            Flash Sale (25 VTs)
+          </button>
+        </div>
+      </article>
+    } @empty {
+      <p class="empty-state">Cargando inventario...</p>
+    }
+  </section>
+
+  <section class="split-panels">
+    <div class="panel">
+      <div class="panel-header">
+        <h3>Stream SSE en vivo</h3>
+        <span class="mono muted">{{ liveEvents().length }} eventos</span>
+      </div>
+      <ul class="event-list">
+        @for (ev of liveEvents(); track $index) {
+          <li class="event-item">
+            <span class="tag mono" [attr.data-type]="ev.type">{{ ev.type }}</span>
+            <span class="event-msg">{{ ev.message }}</span>
+            <span class="event-time mono">{{ ev.timestamp | date:'HH:mm:ss' }}</span>
+          </li>
+        } @empty {
+          <li class="empty-state">Esperando eventos en tiempo real...</li>
+        }
+      </ul>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <h3>Ordenes recientes</h3>
+        <span class="mono muted">Ultimas {{ orders().length }}</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>SKU</th>
+              <th>Total</th>
+              <th>Reintentos &#64;Version</th>
+              <th>Idempotency-Key</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (order of orders(); track order.id) {
+              <tr>
+                <td class="mono">#{{ order.id }}</td>
+                <td class="mono">{{ order.productSku }}</td>
+                <td>{{ order.totalAmount | currency:'USD':'symbol':'1.2-2' }}</td>
+                <td class="mono">{{ order.retries }}</td>
+                <td class="mono key-cell" [title]="order.idempotencyKey">{{ order.idempotencyKey }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5" class="empty-state">Aun no hay ordenes registradas.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>

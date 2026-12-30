@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: stockpulse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: stockpulse_db
+      POSTGRES_USER: stockpulse
+      POSTGRES_PASSWORD: stockpulse
+    ports:
+      - "5432:5432"
+    volumes:
+      - stockpulse_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stockpulse -d stockpulse_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: stockpulse-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/stockpulse_db
+      SPRING_DATASOURCE_USERNAME: stockpulse
+      SPRING_DATASOURCE_PASSWORD: stockpulse
+      JPA_DDL_AUTO: validate
+      CORS_ALLOWED_ORIGINS: http://localhost:4200,http://localhost
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: stockpulse-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "4200:80"
+
+volumes:
+  stockpulse_pg_data:
